@@ -101,20 +101,28 @@ public class Main {
                         }
                         break;
                     case "jobs":
+                        List<long[]> remaining = new ArrayList<>();
+                        List<String> remainingCmds = new ArrayList<>();
                         for (int i = 0; i < jobList.size(); i++) {
+                            long pid = jobList.get(i)[1];
+                            boolean alive = ProcessHandle.of(pid)
+                                .map(ProcessHandle::isAlive).orElse(false);
                             String marker;
                             if (i == jobList.size() - 1) marker = "+";
                             else if (i == jobList.size() - 2) marker = "-";
                             else marker = " ";
-                            long pid = jobList.get(i)[1];
-                            boolean alive = ProcessHandle.of(pid)
-                                .map(ProcessHandle::isAlive).orElse(false);
-                            String status = alive ? "Running" : "Done   ";
-                            String suffix = alive ? " &" : "";
-                            System.out.println("[" + jobList.get(i)[0] + "]" + marker
-                                + "  " + status + "                 "
-                                + jobCommands.get(i) + suffix);
+                            if (!alive) {
+                                System.out.println("[" + jobList.get(i)[0] + "]" + marker
+                                    + "  Done                    " + jobCommands.get(i));
+                            } else {
+                                System.out.println("[" + jobList.get(i)[0] + "]" + marker
+                                    + "  Running                 " + jobCommands.get(i) + " &");
+                                remaining.add(jobList.get(i));
+                                remainingCmds.add(jobCommands.get(i));
+                            }
                         }
+                        jobList = remaining;
+                        jobCommands = remainingCmds;
                         break;
                     default:
                         String execPath = findInPath(command);
