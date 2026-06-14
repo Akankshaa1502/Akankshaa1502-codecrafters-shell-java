@@ -53,18 +53,22 @@ public class Main {
                     break;
 
                 case "cd":
+                    String home = System.getenv("HOME");
+                    if (home == null) home = System.getProperty("user.home");
+                    String cdPath;
                     if (parts.length < 2 || parts[1].equals("~")) {
-                        System.setProperty("user.dir", System.getProperty("user.home"));
+                        cdPath = home;
                     } else {
-                        File dir = new File(parts[1]);
-                        if (!dir.isAbsolute()) {
-                            dir = new File(System.getProperty("user.dir"), parts[1]);
-                        }
-                        if (dir.exists() && dir.isDirectory()) {
-                            System.setProperty("user.dir", dir.getCanonicalPath());
-                        } else {
-                            System.out.println("cd: " + parts[1] + ": No such file or directory");
-                        }
+                        cdPath = parts[1].replace("~", home);
+                    }
+                    File dir = new File(cdPath);
+                    if (!dir.isAbsolute()) {
+                        dir = new File(System.getProperty("user.dir"), cdPath);
+                    }
+                    if (dir.exists() && dir.isDirectory()) {
+                        System.setProperty("user.dir", dir.getCanonicalPath());
+                    } else {
+                        System.out.println("cd: " + cdPath + ": No such file or directory");
                     }
                     break;
 
