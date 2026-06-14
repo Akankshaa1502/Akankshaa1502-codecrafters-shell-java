@@ -104,23 +104,17 @@ public class Main {
 
                     case "jobs":
                         for (int i = 0; i < jobList.size(); i++) {
-                            String marker = (i == jobList.size() - 1) ? "+" : "-";
-                            System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
-                        }
-                        break;
-
-                    default:
-                        String execPath = findInPath(command);
-                        if (execPath != null) {
-                            if (background) {
-                                runBackground(parts, ri);
-                            } else {
-                                runExternal(parts, ri);
-                            }
+                             String marker;
+                        if (i == jobList.size() - 1) {
+                             marker = "+"; // most recent job
+                        } else if (i == jobList.size() - 2) {
+                            marker = "-"; // second most recent
                         } else {
-                            System.err.println(command + ": command not found");
+                        marker = " "; // all others get a space
                         }
-                        break;
+                    System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
+                    }
+                    break;
                 }
             } finally {
                 System.out.flush();
