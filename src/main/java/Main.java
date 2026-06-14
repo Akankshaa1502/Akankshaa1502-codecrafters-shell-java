@@ -5,8 +5,7 @@ public class Main {
 
     static final String[] BUILTINS = {"echo", "exit", "type", "pwd", "cd", "jobs"};
 
-    // Job tracking
-    static List<long[]> jobs = new ArrayList<>(); // [jobNumber, pid]
+    static List<long[]> jobList = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
     static int nextJobNumber = 1;
 
@@ -21,7 +20,6 @@ public class Main {
             String input = scanner.nextLine();
             if (input.trim().isEmpty()) continue;
 
-            // Check for background job (&)
             boolean background = false;
             if (input.trim().endsWith("&")) {
                 background = true;
@@ -105,9 +103,9 @@ public class Main {
                         break;
 
                     case "jobs":
-                        // Print all tracked background jobs
-                        for (int i = 0; i < jobs.size(); i++) {
-                            System.out.println("[" + jobs.get(i)[0] + "] Running " + jobCommands.get(i));
+                        for (int i = 0; i < jobList.size(); i++) {
+                            String marker = (i == jobList.size() - 1) ? "+" : "-";
+                            System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
                         }
                         break;
 
@@ -154,7 +152,7 @@ public class Main {
 
         Process p = pb.start();
         int jobNum = nextJobNumber++;
-        jobs.add(new long[]{jobNum, p.pid()});
+        jobList.add(new long[]{jobNum, p.pid()});
         jobCommands.add(String.join(" ", parts));
         System.out.println("[" + jobNum + "] " + p.pid());
     }
