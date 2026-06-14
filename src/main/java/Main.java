@@ -104,17 +104,30 @@ public class Main {
 
                     case "jobs":
                         for (int i = 0; i < jobList.size(); i++) {
-                             String marker;
-                        if (i == jobList.size() - 1) {
-                             marker = "+"; // most recent job
-                        } else if (i == jobList.size() - 2) {
-                            marker = "-"; // second most recent
-                        } else {
-                        marker = " "; // all others get a space
+                            String marker;
+                            if (i == jobList.size() - 1) {
+                                marker = "+";
+                            } else if (i == jobList.size() - 2) {
+                                marker = "-";
+                            } else {
+                                marker = " ";
+                            }
+                            System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
                         }
-                    System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
-                    }
-                    break;
+                        break;
+
+                    default:
+                        String execPath = findInPath(command);
+                        if (execPath != null) {
+                            if (background) {
+                                runBackground(parts, ri, originalOut);
+                            } else {
+                                runExternal(parts, ri);
+                            }
+                        } else {
+                            System.err.println(command + ": command not found");
+                        }
+                        break;
                 }
             } finally {
                 System.out.flush();
@@ -126,7 +139,7 @@ public class Main {
         scanner.close();
     }
 
-    static void runBackground(List<String> parts, RedirectInfo ri) throws Exception {
+    static void runBackground(List<String> parts, RedirectInfo ri, PrintStream out) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(parts);
         pb.directory(new File(System.getProperty("user.dir")));
         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
@@ -148,7 +161,8 @@ public class Main {
         int jobNum = nextJobNumber++;
         jobList.add(new long[]{jobNum, p.pid()});
         jobCommands.add(String.join(" ", parts));
-        System.out.println("[" + jobNum + "] " + p.pid());
+        out.println("[" + jobNum + "] " + p.pid());
+        out.flush();
     }
 
     static class RedirectInfo {
