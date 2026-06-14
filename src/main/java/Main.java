@@ -13,28 +13,30 @@ public class Main {
             System.out.flush();
 
             if (!scanner.hasNextLine()) break;
-            String input = scanner.nextLine().trim();
-            if (input.isEmpty()) continue;
+            String input = scanner.nextLine();
+            if (input.trim().isEmpty()) continue;
 
-            String[] parts = input.split("\\s+");
-            String command = parts[0];
+            List<String> parts = parseInput(input);
+            if (parts.isEmpty()) continue;
+            String command = parts.get(0);
 
             switch (command) {
 
                 case "exit":
-                    int code = (parts.length > 1) ? Integer.parseInt(parts[1]) : 0;
+                    int code = (parts.size() > 1) ? Integer.parseInt(parts.get(1)) : 0;
                     System.exit(code);
                     break;
 
                 case "echo":
-                    System.out.println(input.substring(4).trim());
+                    List<String> echoArgs = parts.subList(1, parts.size());
+                    System.out.println(String.join(" ", echoArgs));
                     break;
 
                 case "type":
-                    if (parts.length < 2) {
+                    if (parts.size() < 2) {
                         System.out.println("type: missing argument");
                     } else {
-                        String target = parts[1];
+                        String target = parts.get(1);
                         if (isBuiltin(target)) {
                             System.out.println(target + " is a shell builtin");
                         } else {
@@ -56,10 +58,10 @@ public class Main {
                     String home = System.getenv("HOME");
                     if (home == null) home = System.getProperty("user.home");
                     String cdPath;
-                    if (parts.length < 2 || parts[1].equals("~")) {
+                    if (parts.size() < 2 || parts.get(1).equals("~")) {
                         cdPath = home;
                     } else {
-                        cdPath = parts[1].replace("~", home);
+                        cdPath = parts.get(1).replace("~", home);
                     }
                     File dir = new File(cdPath);
                     if (!dir.isAbsolute()) {
@@ -85,6 +87,74 @@ public class Main {
         scanner.close();
     }
 
+    // This method handles single quotes, double quotes, backslash
+    static List<String> parseInput(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int i = 0;
+
+        while (i < input.length()) {
+            char c = input.charAt(i);
+
+            if (c == '\'') {
+                // Single quote: take everything literally until closing '
+                i++;
+                while (i < input.length() && input.charAt(i) != '\'') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+                i++; // skip closing quote
+
+            } else if (c == '"') {
+                // Double quote: take literally but allow backslash escapes
+                i++;
+                while (i < input.length() && input.charAt(i) != '"') {
+                    if (input.charAt(i) == '\\' && i + 1 < input.length()) {
+                        char next = input.charAt(i + 1);
+                        if (next == '"' || next == '\\' || next == '$' || next == '\n') {
+                            current.append(next);
+                            i += 2;
+                        } else {
+                            current.append('\\');
+                            i++;
+                        }
+                    } else {
+                        current.append(input.charAt(i));
+                        i++;
+                    }
+                }
+                i++; // skip closing quote
+
+            } else if (c == '\\') {
+                // Backslash outside quotes: escape next character
+                if (i + 1 < input.length()) {
+                    current.append(input.charAt(i + 1));
+                    i += 2;
+                } else {
+                    i++;
+                }
+
+            } else if (c == ' ' || c == '\t') {
+                // Whitespace: end of token
+                if (current.length() > 0) {
+                    tokens.add(current.toString());
+                    current = new StringBuilder();
+                }
+                i++;
+
+            } else {
+                current.append(c);
+                i++;
+            }
+        }
+
+        if (current.length() > 0) {
+            tokens.add(current.toString());
+        }
+
+        return tokens;
+    }
+
     static boolean isBuiltin(String cmd) {
         for (String b : BUILTINS) {
             if (b.equals(cmd)) return true;
@@ -102,7 +172,7 @@ public class Main {
         return null;
     }
 
-    static void runExternal(String[] parts) throws Exception {
+    static void runExternal(List<String> parts) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(parts);
         pb.inheritIO();
         Process p = pb.start();
