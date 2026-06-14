@@ -16,149 +16,234 @@ public class Main {
             String input = scanner.nextLine();
             if (input.trim().isEmpty()) continue;
 
-            List<String> parts = parseInput(input);
+            // Parse redirection before executing
+            RedirectInfo ri = parseRedirection(input);
+            List<String> parts = parseInput(ri.command);
             if (parts.isEmpty()) continue;
             String command = parts.get(0);
 
-            switch (command) {
+            // Set up output streams based on redirection
+            PrintStream originalOut = System.out;
+            PrintStream originalErr = System.err;
 
-                case "exit":
-                    int code = (parts.size() > 1) ? Integer.parseInt(parts.get(1)) : 0;
-                    System.exit(code);
-                    break;
+            if (ri.stdoutFile != null) {
+                File f = new File(ri.stdoutFile);
+                f.getParentFile().mkdirs();
+                PrintStream ps = new PrintStream(new FileOutputStream(f, ri.stdoutAppend));
+                System.setOut(ps);
+            }
+            if (ri.stderrFile != null) {
+                File f = new File(ri.stderrFile);
+                f.getParentFile().mkdirs();
+                PrintStream ps = new PrintStream(new FileOutputStream(f, ri.stderrAppend));
+                System.setErr(ps);
+            }
 
-                case "echo":
-                    List<String> echoArgs = parts.subList(1, parts.size());
-                    System.out.println(String.join(" ", echoArgs));
-                    break;
+            try {
+                switch (command) {
 
-                case "type":
-                    if (parts.size() < 2) {
-                        System.out.println("type: missing argument");
-                    } else {
-                        String target = parts.get(1);
-                        if (isBuiltin(target)) {
-                            System.out.println(target + " is a shell builtin");
+                    case "exit":
+                        int code = (parts.size() > 1) ? Integer.parseInt(parts.get(1)) : 0;
+                        System.exit(code);
+                        break;
+
+                    case "echo":
+                        List<String> echoArgs = parts.subList(1, parts.size());
+                        System.out.println(String.join(" ", echoArgs));
+                        break;
+
+                    case "type":
+                        if (parts.size() < 2) {
+                            System.out.println("type: missing argument");
                         } else {
-                            String path = findInPath(target);
-                            if (path != null) {
-                                System.out.println(target + " is " + path);
+                            String target = parts.get(1);
+                            if (isBuiltin(target)) {
+                                System.out.println(target + " is a shell builtin");
                             } else {
-                                System.out.println(target + ": not found");
+                                String path = findInPath(target);
+                                if (path != null) {
+                                    System.out.println(target + " is " + path);
+                                } else {
+                                    System.out.println(target + ": not found");
+                                }
                             }
                         }
-                    }
-                    break;
+                        break;
 
-                case "pwd":
-                    System.out.println(System.getProperty("user.dir"));
-                    break;
+                    case "pwd":
+                        System.out.println(System.getProperty("user.dir"));
+                        break;
 
-                case "cd":
-                    String home = System.getenv("HOME");
-                    if (home == null) home = System.getProperty("user.home");
-                    String cdPath;
-                    if (parts.size() < 2 || parts.get(1).equals("~")) {
-                        cdPath = home;
-                    } else {
-                        cdPath = parts.get(1).replace("~", home);
-                    }
-                    File dir = new File(cdPath);
-                    if (!dir.isAbsolute()) {
-                        dir = new File(System.getProperty("user.dir"), cdPath);
-                    }
-                    if (dir.exists() && dir.isDirectory()) {
-                        System.setProperty("user.dir", dir.getCanonicalPath());
-                    } else {
-                        System.out.println("cd: " + cdPath + ": No such file or directory");
-                    }
-                    break;
+                    case "cd":
+                        String home = System.getenv("HOME");
+                        if (home == null) home = System.getProperty("user.home");
+                        String cdPath;
+                        if (parts.size() < 2 || parts.get(1).equals("~")) {
+                            cdPath = home;
+                        } else {
+                            cdPath = parts.get(1).replace("~", home);
+                        }
+                        File dir = new File(cdPath);
+                        if (!dir.isAbsolute()) {
+                            dir = new File(System.getProperty("user.dir"), cdPath);
+                        }
+                        if (dir.exists() && dir.isDirectory()) {
+                            System.setProperty("user.dir", dir.getCanonicalPath());
+                        } else {
+                            System.out.println("cd: " + cdPath + ": No such file or directory");
+                        }
+                        break;
 
-                default:
-                    String execPath = findInPath(command);
-                    if (execPath != null) {
-                        runExternal(parts);
-                    } else {
-                        System.out.println(command + ": command not found");
-                    }
-                    break;
+                    default:
+                        String execPath = findInPath(command);
+                        if (execPath != null) {
+                            runExternal(parts, ri);
+                        } else {
+                            System.err.println(command + ": command not found");
+                        }
+                        break;
+                }
+            } finally {
+                System.out.flush();
+                System.err.flush();
+                System.setOut(originalOut);
+                System.setErr(originalErr);
             }
         }
         scanner.close();
     }
 
-    // This method handles single quotes, double quotes, backslash
+    // Holds redirection info
+    static class RedirectInfo {
+        String command;
+        String stdoutFile = null;
+        boolean stdoutAppend = false;
+        String stderrFile = null;
+        boolean stderrAppend = false;
+    }
+
+    // Parse redirection operators from input
+    static RedirectInfo parseRedirection(String input) {
+        RedirectInfo ri = new RedirectInfo();
+        // Handle >> 1>> 2>> > 1> 2>
+        // We'll scan tokens for redirection operators
+        StringBuilder cmd = new StringBuilder();
+        int i = 0;
+        List<String> tokens = tokenizeForRedirect(input);
+        List<String> cmdTokens = new ArrayList<>();
+
+        for (int t = 0; t < tokens.size(); t++) {
+            String tok = tokens.get(t);
+            if (tok.equals(">>") || tok.equals("1>>")) {
+                if (t + 1 < tokens.size()) {
+                    ri.stdoutFile = tokens.get(++t);
+                    ri.stdoutAppend = true;
+                }
+            } else if (tok.equals("2>>")) {
+                if (t + 1 < tokens.size()) {
+                    ri.stderrFile = tokens.get(++t);
+                    ri.stderrAppend = true;
+                }
+            } else if (tok.equals(">") || tok.equals("1>")) {
+                if (t + 1 < tokens.size()) {
+                    ri.stdoutFile = tokens.get(++t);
+                    ri.stdoutAppend = false;
+                }
+            } else if (tok.equals("2>")) {
+                if (t + 1 < tokens.size()) {
+                    ri.stderrFile = tokens.get(++t);
+                    ri.stderrAppend = false;
+                }
+            } else {
+                cmdTokens.add(tok);
+            }
+        }
+        ri.command = String.join(" ", cmdTokens);
+        return ri;
+    }
+
+    // Tokenize input respecting quotes but splitting on redirection operators
+    static List<String> tokenizeForRedirect(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int i = 0;
+        while (i < input.length()) {
+            char c = input.charAt(i);
+            if (c == '\'') {
+                current.append(c);
+                i++;
+                while (i < input.length() && input.charAt(i) != '\'') {
+                    current.append(input.charAt(i++));
+                }
+                if (i < input.length()) current.append(input.charAt(i++));
+            } else if (c == '"') {
+                current.append(c);
+                i++;
+                while (i < input.length() && input.charAt(i) != '"') {
+                    if (input.charAt(i) == '\\') current.append(input.charAt(i++));
+                    if (i < input.length()) current.append(input.charAt(i++));
+                }
+                if (i < input.length()) current.append(input.charAt(i++));
+            } else if (c == ' ' || c == '\t') {
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                i++;
+            } else if (c == '2' && i+1 < input.length() && input.charAt(i+1) == '>') {
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                if (i+2 < input.length() && input.charAt(i+2) == '>') { tokens.add("2>>"); i+=3; }
+                else { tokens.add("2>"); i+=2; }
+            } else if (c == '1' && i+1 < input.length() && input.charAt(i+1) == '>') {
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                if (i+2 < input.length() && input.charAt(i+2) == '>') { tokens.add("1>>"); i+=3; }
+                else { tokens.add("1>"); i+=2; }
+            } else if (c == '>') {
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                if (i+1 < input.length() && input.charAt(i+1) == '>') { tokens.add(">>"); i+=2; }
+                else { tokens.add(">"); i++; }
+            } else {
+                current.append(c); i++;
+            }
+        }
+        if (current.length() > 0) tokens.add(current.toString());
+        return tokens;
+    }
+
     static List<String> parseInput(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         int i = 0;
-
         while (i < input.length()) {
             char c = input.charAt(i);
-
             if (c == '\'') {
-                // Single quote: take everything literally until closing '
                 i++;
                 while (i < input.length() && input.charAt(i) != '\'') {
-                    current.append(input.charAt(i));
-                    i++;
+                    current.append(input.charAt(i)); i++;
                 }
-                i++; // skip closing quote
-
+                i++;
             } else if (c == '"') {
-                // Double quote: take literally but allow backslash escapes
                 i++;
                 while (i < input.length() && input.charAt(i) != '"') {
-                    if (input.charAt(i) == '\\' && i + 1 < input.length()) {
-                        char next = input.charAt(i + 1);
+                    if (input.charAt(i) == '\\' && i+1 < input.length()) {
+                        char next = input.charAt(i+1);
                         if (next == '"' || next == '\\' || next == '$' || next == '\n') {
-                            current.append(next);
-                            i += 2;
-                        } else {
-                            current.append('\\');
-                            i++;
-                        }
-                    } else {
-                        current.append(input.charAt(i));
-                        i++;
-                    }
+                            current.append(next); i += 2;
+                        } else { current.append('\\'); i++; }
+                    } else { current.append(input.charAt(i)); i++; }
                 }
-                i++; // skip closing quote
-
+                i++;
             } else if (c == '\\') {
-                // Backslash outside quotes: escape next character
-                if (i + 1 < input.length()) {
-                    current.append(input.charAt(i + 1));
-                    i += 2;
-                } else {
-                    i++;
-                }
-
+                if (i+1 < input.length()) { current.append(input.charAt(i+1)); i += 2; }
+                else i++;
             } else if (c == ' ' || c == '\t') {
-                // Whitespace: end of token
-                if (current.length() > 0) {
-                    tokens.add(current.toString());
-                    current = new StringBuilder();
-                }
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
                 i++;
-
-            } else {
-                current.append(c);
-                i++;
-            }
+            } else { current.append(c); i++; }
         }
-
-        if (current.length() > 0) {
-            tokens.add(current.toString());
-        }
-
+        if (current.length() > 0) tokens.add(current.toString());
         return tokens;
     }
 
     static boolean isBuiltin(String cmd) {
-        for (String b : BUILTINS) {
-            if (b.equals(cmd)) return true;
-        }
+        for (String b : BUILTINS) { if (b.equals(cmd)) return true; }
         return false;
     }
 
@@ -172,9 +257,29 @@ public class Main {
         return null;
     }
 
-    static void runExternal(List<String> parts) throws Exception {
+    static void runExternal(List<String> parts, RedirectInfo ri) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(parts);
-        pb.inheritIO();
+        pb.directory(new File(System.getProperty("user.dir")));
+
+        if (ri.stdoutFile != null) {
+            File f = new File(ri.stdoutFile);
+            pb.redirectOutput(ri.stdoutAppend ?
+                ProcessBuilder.Redirect.appendTo(f) :
+                ProcessBuilder.Redirect.to(f));
+        } else {
+            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        }
+
+        if (ri.stderrFile != null) {
+            File f = new File(ri.stderrFile);
+            pb.redirectError(ri.stderrAppend ?
+                ProcessBuilder.Redirect.appendTo(f) :
+                ProcessBuilder.Redirect.to(f));
+        } else {
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        }
+
+        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
         Process p = pb.start();
         p.waitFor();
     }
