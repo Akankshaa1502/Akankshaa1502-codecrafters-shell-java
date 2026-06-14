@@ -4,7 +4,6 @@ import java.io.*;
 public class Main {
 
     static final String[] BUILTINS = {"echo", "exit", "type", "pwd", "cd", "jobs"};
-
     static List<long[]> jobList = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
     static int nextJobNumber = 1;
@@ -19,6 +18,11 @@ public class Main {
             if (!scanner.hasNextLine()) break;
             String input = scanner.nextLine();
             if (input.trim().isEmpty()) continue;
+
+            if (input.contains("|")) {
+                handlePipeline(input);
+                continue;
+            }
 
             boolean background = false;
             if (input.trim().endsWith("&")) {
@@ -50,16 +54,13 @@ public class Main {
 
             try {
                 switch (command) {
-
                     case "exit":
                         int code = (parts.size() > 1) ? Integer.parseInt(parts.get(1)) : 0;
                         System.exit(code);
                         break;
-
                     case "echo":
                         System.out.println(String.join(" ", parts.subList(1, parts.size())));
                         break;
-
                     case "type":
                         if (parts.size() < 2) {
                             System.out.println("type: missing argument");
@@ -77,11 +78,9 @@ public class Main {
                             }
                         }
                         break;
-
                     case "pwd":
                         System.out.println(System.getProperty("user.dir"));
                         break;
-
                     case "cd":
                         String home = System.getenv("HOME");
                         if (home == null) home = System.getProperty("user.home");
@@ -101,21 +100,22 @@ public class Main {
                             System.out.println("cd: " + cdPath + ": No such file or directory");
                         }
                         break;
-
                     case "jobs":
                         for (int i = 0; i < jobList.size(); i++) {
                             String marker;
-                            if (i == jobList.size() - 1) {
-                                marker = "+";
-                            } else if (i == jobList.size() - 2) {
-                                marker = "-";
-                            } else {
-                                marker = " ";
-                            }
-                            System.out.println("[" + jobList.get(i)[0] + "]" + marker + "  Running                 " + jobCommands.get(i) + " &");
+                            if (i == jobList.size() - 1) marker = "+";
+                            else if (i == jobList.size() - 2) marker = "-";
+                            else marker = " ";
+                            long pid = jobList.get(i)[1];
+                            boolean alive = ProcessHandle.of(pid)
+                                .map(ProcessHandle::isAlive).orElse(false);
+                            String status = alive ? "Running" : "Done   ";
+                            String suffix = alive ? " &" : "";
+                            System.out.println("[" + jobList.get(i)[0] + "]" + marker
+                                + "  " + status + "                 "
+                                + jobCommands.get(i) + suffix);
                         }
                         break;
-
                     default:
                         String execPath = findInPath(command);
                         if (execPath != null) {
@@ -139,24 +139,84 @@ public class Main {
         scanner.close();
     }
 
+    static void handlePipeline(String input) throws Exception {
+        List<String> segments = splitByPipe(input);
+        List<ProcessBuilder> builders = new ArrayList<>();
+
+        for (String segment : segments) {
+            segment = segment.trim();
+            List<String> parts = parseInput(segment);
+            if (parts.isEmpty()) continue;
+            String cmd = parts.get(0);
+
+            if (isBuiltin(cmd)) {
+                List<String> shellCmd = new ArrayList<>();
+                shellCmd.add("sh");
+                shellCmd.add("-c");
+                shellCmd.add(segment);
+                builders.add(new ProcessBuilder(shellCmd));
+            } else {
+                String execPath = findInPath(cmd);
+                if (execPath != null) {
+                    builders.add(new ProcessBuilder(parts));
+                } else {
+                    System.err.println(cmd + ": command not found");
+                    return;
+                }
+            }
+        }
+
+        if (builders.isEmpty()) return;
+
+        for (ProcessBuilder pb : builders) {
+            pb.directory(new File(System.getProperty("user.dir")));
+        }
+
+        List<Process> processes = ProcessBuilder.startPipeline(builders);
+
+        Process last = processes.get(processes.size() - 1);
+        BufferedReader reader = new BufferedReader(new InputStreamReader(last.getInputStream()));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            System.out.println(line);
+        }
+
+        for (Process p : processes) {
+            p.waitFor();
+        }
+    }
+
+    static List<String> splitByPipe(String input) {
+        List<String> segments = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inSingle = false, inDouble = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (c == '"' && !inSingle) inDouble = !inDouble;
+            else if (c == '|' && !inSingle && !inDouble) {
+                segments.add(current.toString());
+                current = new StringBuilder();
+                continue;
+            }
+            current.append(c);
+        }
+        segments.add(current.toString());
+        return segments;
+    }
+
     static void runBackground(List<String> parts, RedirectInfo ri, PrintStream out) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(parts);
         pb.directory(new File(System.getProperty("user.dir")));
         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-
         if (ri.stdoutFile != null) {
             File f = new File(ri.stdoutFile);
             pb.redirectOutput(ri.stdoutAppend ? ProcessBuilder.Redirect.appendTo(f) : ProcessBuilder.Redirect.to(f));
-        } else {
-            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-        }
+        } else pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
         if (ri.stderrFile != null) {
             File f = new File(ri.stderrFile);
             pb.redirectError(ri.stderrAppend ? ProcessBuilder.Redirect.appendTo(f) : ProcessBuilder.Redirect.to(f));
-        } else {
-            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-        }
-
+        } else pb.redirectError(ProcessBuilder.Redirect.INHERIT);
         Process p = pb.start();
         int jobNum = nextJobNumber++;
         jobList.add(new long[]{jobNum, p.pid()});
@@ -177,7 +237,6 @@ public class Main {
         RedirectInfo ri = new RedirectInfo();
         List<String> tokens = tokenizeForRedirect(input);
         List<String> cmdTokens = new ArrayList<>();
-
         for (int t = 0; t < tokens.size(); t++) {
             String tok = tokens.get(t);
             if (tok.equals(">>") || tok.equals("1>>")) {
@@ -188,9 +247,7 @@ public class Main {
                 if (t + 1 < tokens.size()) { ri.stdoutFile = tokens.get(++t); ri.stdoutAppend = false; }
             } else if (tok.equals("2>")) {
                 if (t + 1 < tokens.size()) { ri.stderrFile = tokens.get(++t); ri.stderrAppend = false; }
-            } else {
-                cmdTokens.add(tok);
-            }
+            } else { cmdTokens.add(tok); }
         }
         ri.command = String.join(" ", cmdTokens);
         return ri;
@@ -228,9 +285,7 @@ public class Main {
                 if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
                 if (i+1 < input.length() && input.charAt(i+1) == '>') { tokens.add(">>"); i+=2; }
                 else { tokens.add(">"); i++; }
-            } else {
-                current.append(c); i++;
-            }
+            } else { current.append(c); i++; }
         }
         if (current.length() > 0) tokens.add(current.toString());
         return tokens;
