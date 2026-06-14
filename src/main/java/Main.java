@@ -7,13 +7,11 @@ public class Main {
     static List<Process> jobProcesses = new ArrayList<>();
     static List<long[]> jobList = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
-    static int nextJobNumber = 1;
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
-            // Check for completed jobs before showing prompt
             checkCompletedJobs();
 
             System.out.print("$ ");
@@ -154,7 +152,6 @@ public class Main {
         scanner.close();
     }
 
-    // Check for completed jobs and print Done before prompt
     static void checkCompletedJobs() {
         List<long[]> remaining = new ArrayList<>();
         List<String> remainingCmds = new ArrayList<>();
@@ -164,9 +161,7 @@ public class Main {
             boolean alive = ProcessHandle.of(pid)
                 .map(ProcessHandle::isAlive).orElse(false);
             if (!alive) {
-                String marker = "+";
-                System.out.println("[" + jobList.get(i)[0] + "]" + marker
-                    + "  Done                    " + jobCommands.get(i));
+                System.out.println("[" + jobList.get(i)[0] + "]+  Done                    " + jobCommands.get(i));
             } else {
                 remaining.add(jobList.get(i));
                 remainingCmds.add(jobCommands.get(i));
@@ -176,6 +171,14 @@ public class Main {
         jobList = remaining;
         jobCommands = remainingCmds;
         jobProcesses = remainingProcs;
+    }
+
+    static int getNextJobNumber() {
+        Set<Long> used = new HashSet<>();
+        for (long[] job : jobList) used.add(job[0]);
+        int num = 1;
+        while (used.contains((long) num)) num++;
+        return num;
     }
 
     static void handlePipeline(String input) throws Exception {
@@ -210,9 +213,7 @@ public class Main {
         Process last = processes.get(processes.size() - 1);
         BufferedReader reader = new BufferedReader(new InputStreamReader(last.getInputStream()));
         String line;
-        while ((line = reader.readLine()) != null) {
-            System.out.println(line);
-        }
+        while ((line = reader.readLine()) != null) System.out.println(line);
         for (Process p : processes) p.waitFor();
     }
 
@@ -248,7 +249,7 @@ public class Main {
             pb.redirectError(ri.stderrAppend ? ProcessBuilder.Redirect.appendTo(f) : ProcessBuilder.Redirect.to(f));
         } else pb.redirectError(ProcessBuilder.Redirect.INHERIT);
         Process p = pb.start();
-        int jobNum = nextJobNumber++;
+        int jobNum = getNextJobNumber();
         jobList.add(new long[]{jobNum, p.pid()});
         jobCommands.add(String.join(" ", parts));
         jobProcesses.add(p);
