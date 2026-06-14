@@ -4,6 +4,7 @@ import java.io.*;
 public class Main {
 
     static final String[] BUILTINS = {"echo", "exit", "type", "pwd", "cd", "jobs"};
+    static List<Process> jobProcesses = new ArrayList<>();
     static List<long[]> jobList = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
     static int nextJobNumber = 1;
@@ -12,6 +13,9 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
+            // Check for completed jobs before showing prompt
+            checkCompletedJobs();
+
             System.out.print("$ ");
             System.out.flush();
 
@@ -103,6 +107,7 @@ public class Main {
                     case "jobs":
                         List<long[]> remaining = new ArrayList<>();
                         List<String> remainingCmds = new ArrayList<>();
+                        List<Process> remainingProcs = new ArrayList<>();
                         for (int i = 0; i < jobList.size(); i++) {
                             long pid = jobList.get(i)[1];
                             boolean alive = ProcessHandle.of(pid)
@@ -119,10 +124,12 @@ public class Main {
                                     + "  Running                 " + jobCommands.get(i) + " &");
                                 remaining.add(jobList.get(i));
                                 remainingCmds.add(jobCommands.get(i));
+                                remainingProcs.add(jobProcesses.get(i));
                             }
                         }
                         jobList = remaining;
                         jobCommands = remainingCmds;
+                        jobProcesses = remainingProcs;
                         break;
                     default:
                         String execPath = findInPath(command);
@@ -147,16 +154,38 @@ public class Main {
         scanner.close();
     }
 
+    // Check for completed jobs and print Done before prompt
+    static void checkCompletedJobs() {
+        List<long[]> remaining = new ArrayList<>();
+        List<String> remainingCmds = new ArrayList<>();
+        List<Process> remainingProcs = new ArrayList<>();
+        for (int i = 0; i < jobList.size(); i++) {
+            long pid = jobList.get(i)[1];
+            boolean alive = ProcessHandle.of(pid)
+                .map(ProcessHandle::isAlive).orElse(false);
+            if (!alive) {
+                String marker = "+";
+                System.out.println("[" + jobList.get(i)[0] + "]" + marker
+                    + "  Done                    " + jobCommands.get(i));
+            } else {
+                remaining.add(jobList.get(i));
+                remainingCmds.add(jobCommands.get(i));
+                remainingProcs.add(jobProcesses.get(i));
+            }
+        }
+        jobList = remaining;
+        jobCommands = remainingCmds;
+        jobProcesses = remainingProcs;
+    }
+
     static void handlePipeline(String input) throws Exception {
         List<String> segments = splitByPipe(input);
         List<ProcessBuilder> builders = new ArrayList<>();
-
         for (String segment : segments) {
             segment = segment.trim();
             List<String> parts = parseInput(segment);
             if (parts.isEmpty()) continue;
             String cmd = parts.get(0);
-
             if (isBuiltin(cmd)) {
                 List<String> shellCmd = new ArrayList<>();
                 shellCmd.add("sh");
@@ -173,25 +202,18 @@ public class Main {
                 }
             }
         }
-
         if (builders.isEmpty()) return;
-
         for (ProcessBuilder pb : builders) {
             pb.directory(new File(System.getProperty("user.dir")));
         }
-
         List<Process> processes = ProcessBuilder.startPipeline(builders);
-
         Process last = processes.get(processes.size() - 1);
         BufferedReader reader = new BufferedReader(new InputStreamReader(last.getInputStream()));
         String line;
         while ((line = reader.readLine()) != null) {
             System.out.println(line);
         }
-
-        for (Process p : processes) {
-            p.waitFor();
-        }
+        for (Process p : processes) p.waitFor();
     }
 
     static List<String> splitByPipe(String input) {
@@ -229,6 +251,7 @@ public class Main {
         int jobNum = nextJobNumber++;
         jobList.add(new long[]{jobNum, p.pid()});
         jobCommands.add(String.join(" ", parts));
+        jobProcesses.add(p);
         out.println("[" + jobNum + "] " + p.pid());
         out.flush();
     }
